@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>車体データの書き出し（Blender 作り込み用）</title>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.min.js", "three/addons/": "../vendor/addons/" } }</script>
+</head>
+<body>
+<script type="module">
+// 自動生成の車体（ノーマル状態）から、チューニングで変わらない部品だけを取り出して JSON にする。
+// tools/sculpt/export.cjs がこのページを開き、window.__export を読み取る。
+import * as THREE from 'three';
+import { buildCar } from '../js/gfx/carModel.js';
+
+const id = new URLSearchParams(location.search).get('car') || 'kazami';
+const car = buildCar(id, { raw: true, fine: true });
+car.group.updateMatrixWorld(true);
+const inv = new THREE.Matrix4().copy(car.chassis.matrixWorld).invert();
+const keyOf = new Map();
+for (const [k, m] of Object.entries(car.mats)) if (k !== 'hood' && !keyOf.has(m)) keyOf.set(m, k);
+const r5 = a => Array.from(a, v => Math.round(v * 1e5) / 1e5);
+const meshes = [];
+const walk = (o, skip) => {
+  if (o.userData.dyn || o.userData.skip) skip = true;
+  if (o.isMesh && !skip) {
+    const g = o.geometry, m = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+    const pos = g.attributes.position.clone().applyMatrix4(m);
+    const nor = g.attributes.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(m));
+    const idx = g.index ? Array.from(g.index.array) : Array.from({ length: pos.count }, (_, i) => i);
+    if (m.determinant() < 0) for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
+    const key = o.userData.key || o.material.userData.key || keyOf.get(o.material);
+    if (!key) throw new Error('material without key: ' + o.material.type);
+    meshes.push({
+      key, body: o.userData.body || 0, cut: o.userData.cut || null, sink: o.userData.sink || 0, order: o.renderOrder,
+      grid: o.userData.grid || null, lines: o.userData.lines || null, molding: o.userData.molding || 0, mirror: o.userData.mirror || 0, mirrorGlass: o.userData.mirrorGlass || 0,
+      pos: r5(pos.array), nor: r5(nor.array), uv: g.attributes.uv ? r5(g.attributes.uv.array) : null, idx,
+    });
+  }
+  for (const c of o.children) walk(c, skip);
+};
+walk(car.chassis, false);
+window.__export = {
+  id, dims: car.dims, shape: { L: car.shape.L, W: car.shape.W, H: car.shape.H, clr: car.shape.clr, tireW: car.shape.tireW },
+  wheels: car.wheels.map(w => [w.root.position.x, w.root.position.y, w.root.position.z]),
+  meshes,
+};
+</script>
+</body>
+</html>

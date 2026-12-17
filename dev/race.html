@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>race view test</title>
+<style>html,body{margin:0;background:#000;overflow:hidden;height:100%}canvas{display:block;width:100vw;height:100vh}</style>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.min.js", "three/addons/": "../vendor/addons/" } }</script>
+</head><body><canvas id="c"></canvas>
+<script type="module">
+// 開発用: ?p=車ID&r=車ID&t=秒（グリーンからの経過）&cam=chase|hood|side&cond=dry|damp|wet&phase=burnout&q=high
+import { Stage } from '../js/gfx/stage.js';
+import { RaceView } from '../js/gfx/raceView.js';
+import { Race } from '../js/sim/race.js';
+import { AIDriver } from '../js/sim/driver.js';
+import { buildSpec } from '../js/sim/spec.js';
+import { CAR_BY_ID } from '../js/data/cars.js';
+const q = new URLSearchParams(location.search);
+const pid = q.get('p') || 'shirasagi', rid = q.get('r') || 'homura', cond = q.get('cond') || 'dry';
+const tune = q.get('tune') ? { exhaust: 2, aero: 1, tires: 3, turbo: 2, nos: 2 } : {};
+const stage = new Stage(document.getElementById('c'), q.get('q') || 'high');
+const view = new RaceView(stage, {
+  player: { id: pid, color: CAR_BY_ID[pid].colors[0], tune, plate: '4-00' },
+  rival: { id: rid, color: CAR_BY_ID[rid].colors[1], tune: {}, plate: '7-13' }, cond,
+});
+view.setCamMode(q.get('cam') || 'chase');
+const ps = buildSpec(CAR_BY_ID[pid], tune, {}), rs = buildSpec(CAR_BY_ID[rid], {}, {});
+const race = new Race({ playerSpec: ps, rivalSpec: rs, cond, assist: 'easy', seed: 5 });
+race.player.driver = new AIDriver(ps, { skill: 1, seed: 3, launchRpm: race.player.plan.launchRpm, releaseTime: race.player.plan.releaseTime });
+const stopPhase = q.get('phase'), tStop = +(q.get('t') || 3);
+const dt = 1 / 60;
+let frames = 0, extra = +(q.get('frames') || 6);
+function tick() {
+  race.update(dt);
+  for (const e of race.drainEvents()) view.handleEvent(e);
+  view.sync(race, dt);
+  view.updateCamera(dt, race);
+}
+for (let i = 0; i < 60 * 80; i++) {
+  tick();
+  if (stopPhase ? (race.phase === stopPhase && race.tPhase >= tStop) : (race.phase === 'racing' && race.tRace >= tStop) || race.phase === 'finished') break;
+}
+function loop() {
+  tick();
+  view.render(dt);
+  if (++frames >= extra) { window.__ready = true; window.__info = { phase: race.phase, x: race.player.veh.x, kmh: race.player.veh.kmh }; return; }
+  requestAnimationFrame(loop);
+}
+loop();
+</script></body></html>

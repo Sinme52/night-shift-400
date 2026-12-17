@@ -1,0 +1,11 @@
+{
+  "name": "night-shift-400",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "NIGHT SHIFT 400 — 真夜中のゼロヨン・シフトゲーム",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node test/sim.test.mjs"
+  }
+}

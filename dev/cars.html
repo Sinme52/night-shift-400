@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>car viewer</title>
+<style>html,body{margin:0;background:#111;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.min.js", "three/addons/": "../vendor/addons/" } }</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { buildCar } from '../js/gfx/carModel.js';
+import { loadSculpt } from '../js/gfx/sculpt.js';
+import { loadMeshy, setMeshyEnabled } from '../js/gfx/meshy.js';
+import { CARS } from '../js/data/cars.js';
+const q = new URLSearchParams(location.search);
+// sculpt=1 で Blender 作り込み版を使う（既定は自動生成版）
+const useSculpt = !!q.get('sculpt');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1a1c20);
+// 屋外の曇り空に近い環境（形の良し悪しが映り込みで分かるように）
+{
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
+  const g = c.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, 512);
+  sky.addColorStop(0, '#5f7fb0'); sky.addColorStop(0.32, '#a9c0de'); sky.addColorStop(0.47, '#f4f6f8'); sky.addColorStop(0.5, '#fafafa');
+  sky.addColorStop(0.505, '#3a3c40'); sky.addColorStop(0.62, '#4a4c50'); sky.addColorStop(1, '#2c2e31');
+  g.fillStyle = sky; g.fillRect(0, 0, 1024, 512);
+  // 地平線の建物・木（暗い帯）と雲（明るい塊）
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 46; i++) { const x = rnd() * 1024, w = 14 + rnd() * 50, h = 6 + rnd() * 30; g.fillStyle = `rgb(${40 + rnd() * 50 | 0},${45 + rnd() * 50 | 0},${45 + rnd() * 40 | 0})`; g.fillRect(x, 256 - h, w, h); }
+  for (let i = 0; i < 16; i++) { const x = rnd() * 1024, y = 40 + rnd() * 150, r = 30 + rnd() * 70; const cg = g.createRadialGradient(x, y, 0, x, y, r); cg.addColorStop(0, 'rgba(255,255,255,0.75)'); cg.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = cg; g.fillRect(x - r, y - r, r * 2, r * 2); }
+  const t = new THREE.CanvasTexture(c); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace;
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromEquirectangular(t).texture;
+  scene.background = new THREE.Color(0x8fa2bd);
+}
+scene.environmentIntensity = 1.0;
+const dl = new THREE.DirectionalLight(0xfff4e2, 2.2); dl.position.set(3, 8, 4); scene.add(dl);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.85 })); floor.rotation.x = -Math.PI / 2; scene.add(floor);
+// bg=ffffff で無地の背景にして床を消す（3D 生成ツールへ渡す参照画像用）
+if (q.get('bg')) { scene.background = new THREE.Color('#' + q.get('bg')); floor.visible = false; }
+const ids = q.get('car') ? q.get('car').split(',') : CARS.map(c => c.id);
+const cols = +(q.get('cols') || 4);
+const cams = { rq: [-4.3, 1.25, 3.4], fq: [4.4, 1.15, 3.5], fql: [4.3, 0.55, 3.2], rql: [-4.3, 0.6, 3.1], side: [0, 0.8, 6.3], rear: [-6, 0.9, 0.01], front: [6, 0.8, 0.01], top: [0.01, 8, 0], wheel: [1.9, 0.55, 2.6], nose: [3.3, 0.75, 1.5], tail: [-3.3, 0.8, 1.5] };
+const view = q.get('view') || 'fq';
+const tune = q.get('aero') ? { aero: 1, weight: 3, exhaust: 2, tires: 4 } : {};
+const spX = 6.2, spZ = view === 'side' ? 3.4 : 5.2;
+if (useSculpt) await Promise.all(ids.map(loadSculpt));
+if (q.get('meshy')) { setMeshyEnabled(true); await Promise.all(ids.map(loadMeshy)); }      // meshy=1 で Meshy 版（ある車だけ）
+const t0 = performance.now();
+ids.forEach((id, i) => {
+  const car = buildCar(id, { tune, color: q.get('color') ? '#' + q.get('color') : undefined, driver: !!q.get('driver'), raw: !useSculpt && !q.get('meshy') });
+  (window.__cars ||= []).push(car);
+  car.setLights(q.get('lights') !== '0', 0);
+  car.group.position.set((i % cols) * spX, 0, Math.floor(i / cols) * spZ);
+  scene.add(car.group);
+});
+const rows = Math.ceil(ids.length / cols), nc = Math.min(cols, ids.length);
+const cx = (nc - 1) * spX / 2, cz = (rows - 1) * spZ / 2;
+const cam = new THREE.PerspectiveCamera(ids.length === 1 ? 32 : 26, innerWidth / innerHeight, 0.1, 500);
+const c = cams[view];
+if (q.get('cam')) { const a = q.get('cam').split(',').map(Number), b = (q.get('at') || '0,0.5,0').split(',').map(Number); cam.position.set(a[0], a[1], a[2]); cam.lookAt(b[0], b[1], b[2]); cam.fov = +(q.get('fov') || 30); cam.updateProjectionMatrix(); }
+else if (ids.length === 1) { cam.position.set(c[0], c[1], c[2]); cam.lookAt(view === 'wheel' ? 1.2 : view === 'nose' ? 1.6 : view === 'tail' ? -1.6 : 0, 0.5, 0); cam.fov = view === 'side' ? 26 : 30; cam.updateProjectionMatrix(); }
+else {
+  const d = new THREE.Vector3(c[0], c[1] + 2.2, c[2]).normalize().multiplyScalar(Math.max(nc * 4.6, rows * 6.5));
+  cam.position.set(cx + d.x, d.y, cz + d.z); cam.lookAt(cx, 0.3, cz);
+}
+renderer.render(scene, cam);
+window.__render = () => renderer.render(scene, cam);
+console.log('build ms', ((performance.now() - t0) / ids.length).toFixed(0));
+window.__ready = true;
+</script></body></html>
